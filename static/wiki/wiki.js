@@ -18,17 +18,97 @@
 (() => {
   "use strict";
 
+  // The page's language (<html lang>): English at /wiki/, Spanish at /es/wiki/. Everything that differs per language,
+  // addresses, Wikipedia, voices and wording, is in LANGS; the wikiPage function has the same table (lib/lang.js).
+  const LANGS = {
+    en: {
+      base: "/wiki/", wikipedia: "https://en.wikipedia.org", locale: "en-US",
+      voices: { MaleJohn: { label: "John", description: "male voice" }, FemaleNova: { label: "Nova", description: "female voice" } },
+      t: {
+        pageTitleAudio: (name) => `${name}: Wikipedia article read aloud | TTSReader Wiki`,
+        pageTitle: (name) => `${name} | TTSReader Wiki`,
+        descriptionAudio: (name) => `Wikipedia's article on ${name}, read aloud by natural-sounding AI voices. Follow along as each sentence is highlighted. Free, by TTSReader Text to Speech.`,
+        description: (name) => `Wikipedia's article on ${name}. Have it read aloud with the TTSReader player.`,
+        landingTitle: "TTSReader Wiki: Wikipedia articles read aloud by natural AI voices",
+        pressPlay: "Press play to have it read aloud. Nothing is downloaded until you do.",
+        notFoundNarration: "This narration couldn't be found. Please try again later.",
+        aboutLength: (d) => `About ${d} of narration.`,
+        pressPlayAt: (t) => `Press play to start at ${t}.`,
+        textFailed: "The article text couldn't be loaded. The audio still plays; please try again later.",
+        askNarrate: "Ask us to narrate this article",
+        indexFailed: "We couldn't check whether this article has narration. Please reload to try again.",
+        noArticle: "We couldn't find this article. Check the spelling or search for another topic.",
+        nothingToPlay: "There's nothing to play for this title.",
+        imageCredit: "Image: Wikimedia",
+        inShort: "In short",
+        voice: (label) => `Voice: ${label}.`,
+        audioFailed: "The audio couldn't be loaded. Please try again later.",
+        playFrom: (t) => `Play from ${t}`,
+        playLabel: { pause: "Pause", resume: "Resume", play: "Play" },
+        cantStart: "The audio couldn't start. Please try the player below.",
+        album: "Wikipedia, read aloud",
+        preparing: "Preparing your download…",
+        downloadStarted: "Your download has started.",
+        downloadTab: "The MP3 opened in a new tab. Use its menu to save it.",
+        copied: "Link copied.",
+        copyThis: (url) => `Copy this link: ${url}`,
+        summaryReadAloud: "Summary read aloud",
+        autoplaySummaries: "Play link summaries automatically",
+        opensWikipedia: "Opens Wikipedia in a new tab",
+        notNarrated: "Not narrated yet",
+        moreThan: (n) => `more than ${n}`,
+      },
+    },
+    es: {
+      base: "/es/wiki/", wikipedia: "https://es.wikipedia.org", locale: "es-ES",
+      voices: { MaleJorge: { label: "Jorge", description: "voz masculina" }, FemaleDalia: { label: "Dalia", description: "voz femenina" } },
+      t: {
+        pageTitleAudio: (name) => `${name}: artículo de Wikipedia en voz alta | TTSReader Wiki`,
+        pageTitle: (name) => `${name} | TTSReader Wiki`,
+        descriptionAudio: (name) => `El artículo de Wikipedia sobre ${name}, leído en voz alta por voces naturales de IA. Sigue cada frase resaltada mientras escuchas. Gratis, de TTSReader.`,
+        description: (name) => `El artículo de Wikipedia sobre ${name}. Escúchalo en voz alta con el reproductor de TTSReader.`,
+        landingTitle: "TTSReader Wiki: artículos de Wikipedia leídos en voz alta por voces naturales de IA",
+        pressPlay: "Pulsa reproducir para escucharlo. No se descarga nada hasta entonces.",
+        notFoundNarration: "No se encontró esta narración. Vuelve a intentarlo más tarde.",
+        aboutLength: (d) => `Unos ${d} de narración.`,
+        pressPlayAt: (t) => `Pulsa reproducir para empezar en ${t}.`,
+        textFailed: "No se pudo cargar el texto del artículo. El audio se puede escuchar; vuelve a intentarlo más tarde.",
+        askNarrate: "Pídenos que narremos este artículo",
+        indexFailed: "No pudimos comprobar si este artículo tiene narración. Recarga la página para intentarlo de nuevo.",
+        noArticle: "No encontramos este artículo. Revisa la ortografía o busca otro tema.",
+        nothingToPlay: "No hay nada que reproducir para este título.",
+        imageCredit: "Imagen: Wikimedia",
+        inShort: "En resumen",
+        voice: (label) => `Voz: ${label}.`,
+        audioFailed: "No se pudo cargar el audio. Vuelve a intentarlo más tarde.",
+        playFrom: (t) => `Reproducir desde ${t}`,
+        playLabel: { pause: "Pausa", resume: "Continuar", play: "Reproducir" },
+        cantStart: "El audio no pudo empezar. Prueba con el reproductor de abajo.",
+        album: "Wikipedia, en voz alta",
+        preparing: "Preparando la descarga…",
+        downloadStarted: "La descarga ha comenzado.",
+        downloadTab: "El MP3 se abrió en una pestaña nueva. Usa su menú para guardarlo.",
+        copied: "Enlace copiado.",
+        copyThis: (url) => `Copia este enlace: ${url}`,
+        summaryReadAloud: "Resumen en voz alta",
+        autoplaySummaries: "Reproducir automáticamente los resúmenes de enlaces",
+        opensWikipedia: "Abre Wikipedia en una pestaña nueva",
+        notNarrated: "Aún sin narrar",
+        moreThan: (n) => `más de ${n}`,
+      },
+    },
+  };
+  const LANG = LANGS[document.documentElement.lang] ? document.documentElement.lang : "en";
+  const { base: BASE, wikipedia: WIKIPEDIA, locale: LOCALE, t: T } = LANGS[LANG];
+
   const AZURE = "https://ttsreaderstorage.blob.core.windows.net/tts-outputs/";
-  const WIKI_REST = "https://en.wikipedia.org/api/rest_v1/page/";
-  const WIKI_SEARCH = "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&origin=*&limit=8&namespace=0&search=";
-  const DATA = "/wiki/data/";
+  const WIKI_REST = `${WIKIPEDIA}/api/rest_v1/page/`;
+  const WIKI_SEARCH = `${WIKIPEDIA}/w/api.php?action=opensearch&format=json&origin=*&limit=8&namespace=0&search=`;
+  const DATA = `${BASE}data/`;
   const ENGAGE_MS = 1000;
   const SCROLL_PAUSE_MS = 5000;
-  const VOICES = {
-    MaleJohn: { label: "John", description: "male voice" },
-    FemaleNova: { label: "Nova", description: "female voice" },
-  };
-  const VOICE_ORDER = ["MaleJohn", "FemaleNova"];
+  const VOICES = LANGS[LANG].voices;
+  const VOICE_ORDER = Object.keys(VOICES);
   const LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/";
 
   const $ = (id) => document.getElementById(id);
@@ -59,8 +139,8 @@
   // ---------------------------------------------------------------- small helpers
   const toKey = (title) => String(title || "").trim().replace(/\s+/g, "_");
   const toName = (title) => toKey(title).replace(/_/g, " ");
-  const articleUrl = (title) => `/wiki/${encodeURIComponent(toKey(title))}/`; // same as the wikiPage function's pagePath
-  const wikipediaUrl = (title) => `https://en.wikipedia.org/wiki/${encodeURIComponent(toKey(title))}`;
+  const articleUrl = (title) => `${BASE}${encodeURIComponent(toKey(title))}/`; // same as the wikiPage function's pagePath
+  const wikipediaUrl = (title) => `${WIKIPEDIA}/wiki/${encodeURIComponent(toKey(title))}`;
   // The narration pipeline named folders inconsistently for titles with special characters (accents, commas,
   // apostrophes…): some runs URL-encoded the title once, some twice, some with every reserved character encoded.
   // These are all the variants found on Azure (audit of 600 voice folders, Dec 2026), most common first.
@@ -101,9 +181,9 @@
   }
   /** The image's description page (author and licence) from its upload URL. */
   function imagePage(src) {
-    const m = /\/wikipedia\/(commons|en)\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?]+)/.exec(src || "");
+    const m = /\/wikipedia\/(commons|en|es)\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?]+)/.exec(src || "");
     if (!m) return null;
-    return m[1] === "commons" ? `https://commons.wikimedia.org/wiki/File:${m[2]}` : `https://en.wikipedia.org/wiki/File:${m[2]}`;
+    return m[1] === "commons" ? `https://commons.wikimedia.org/wiki/File:${m[2]}` : `https://${m[1]}.wikipedia.org/wiki/File:${m[2]}`;
   }
 
   // ---------------------------------------------------------------- index lookups
@@ -214,12 +294,8 @@
     if (serverPage) return; // the wikiPage function wrote the head
     const name = toName(title);
     const pageUrl = `https://ttsreader.com${articleUrl(title)}`;
-    const pageTitle = hasAudio
-      ? `${name}: Wikipedia article read aloud | TTSReader Wiki`
-      : `${name} | TTSReader Wiki`;
-    const description = hasAudio
-      ? `Wikipedia's article on ${name}, read aloud by natural-sounding AI voices. Follow along as each sentence is highlighted. Free, by TTSReader Text to Speech.`
-      : `Wikipedia's article on ${name}. Have it read aloud with the TTSReader player.`;
+    const pageTitle = hasAudio ? T.pageTitleAudio(name) : T.pageTitle(name);
+    const description = hasAudio ? T.descriptionAudio(name) : T.description(name);
     document.title = pageTitle;
     document.querySelector('meta[name="description"]').setAttribute("content", description);
     $("canonical-link").setAttribute("href", pageUrl);
@@ -303,7 +379,7 @@
     const raw = a.getAttribute("href") || "";
     if (!/^(\.\/|\/wiki\/)/.test(raw) || raw.startsWith("/wiki/?")) return null;
     const path = raw.replace(/^\.\/|^\/wiki\//, "").split("#")[0].split("?")[0];
-    if (!path || /^(File|Special|Help|Category|Template|Wikipedia|Portal|Talk):/i.test(path)) return null;
+    if (!path || /^(File|Special|Help|Category|Template|Wikipedia|Portal|Talk|Archivo|Especial|Ayuda|Categor[ií]a|Plantilla|Discusi[oó]n|Usuario|Imagen):/i.test(path)) return null;
     try { return decodeURIComponent(path); } catch (e) { return path; }
   }
   /** Headings never skip a level (h1 → h3 confuses screen readers): each is at most one deeper than the one before.
@@ -337,8 +413,8 @@
         a.rel = "nofollow";
         a.dataset.article = toKey(title);
         a.removeAttribute("title");
-      } else if (/^\.\/File:/.test(raw)) {
-        a.href = `https://en.wikipedia.org/wiki/${raw.slice(2)}`;
+      } else if (raw.startsWith("./")) { // image pages and other namespaces (Wikipedia:Verifiability…): on Wikipedia
+        a.href = `${WIKIPEDIA}/wiki/${raw.slice(2)}`;
         a.target = "_blank";
         a.rel = "noopener";
       } else if (!raw.startsWith("#")) {
@@ -393,12 +469,16 @@
     return { text: out, map };
   }
   // Finds each narrated sentence in the text, in order: as spoken first, then loosely. Returns [{ index, start, end }].
+  // The narration's spoken credits ("Sourced from Wikipedia." "May, 2025." "Produced by T.T.S.Reader dot com.", and the
+  // Spanish "Fuente: Wikipedia." "Junio de 2025." "Producido por …") are not article text. Skipped, so a loose match
+  // can't land on similar words far down the article (a "Fuente: … Wikipedia" source note) and lose every later sentence.
+  const SPOKEN_CREDIT = /^(?:sourced from wikipedia|fuente: wikipedia|produced by t\.t\.s\.reader|producido por t\.t\.s\.reader|\p{L}+,? (?:de )?\d{4}\.?$)/iu;
   function locateSentences(fullText, timings) {
     const found = [];
     let cursor = 0, loose = null;
     timings.forEach((t, index) => {
       const text = decodeEntities(String(t.Text || "").trim());
-      if (!text) return;
+      if (!text || SPOKEN_CREDIT.test(text)) return;
       let at = fullText.indexOf(text, cursor), end = at + text.length;
       if (at === -1) {
         loose ||= loosen(fullText, true);
@@ -498,11 +578,11 @@
   function showLanding() {
     resetArticle();
     root.classList.remove("is-article");
-    document.title = "TTSReader Wiki: Wikipedia articles read aloud by natural AI voices";
+    document.title = T.landingTitle;
     $("robots-meta").setAttribute("content", "index, follow");
-    $("canonical-link").setAttribute("href", "https://ttsreader.com/wiki/");
+    $("canonical-link").setAttribute("href", `https://ttsreader.com${BASE}`);
     $("og-type").setAttribute("content", "website");
-    $("og-url").setAttribute("content", "https://ttsreader.com/wiki/");
+    $("og-url").setAttribute("content", `https://ttsreader.com${BASE}`);
     $("article-ld")?.remove();
     $("search").value = "";
   }
@@ -597,7 +677,7 @@
     $("bar-voice").textContent = ` · ${(VOICES[current.voice] || { label: current.voice }).label}`;
     $("audio-ui").hidden = false;
     root.classList.add("has-audio");
-    setStatus(listenStatus, "Press play to have it read aloud. Nothing is downloaded until you do.");
+    setStatus(listenStatus, T.pressPlay);
     // "In short" and the lead image come from Wikipedia, not Azure: shown as soon as they arrive, without waiting for
     // engagement. The box is above the article text, so showing it first moves nothing (and it is the first content).
     const summaryShown = getSummary(hit.title)
@@ -615,7 +695,7 @@
       setMeta(hit.title, true); // audio URLs in the structured data are now exact
     } catch (e) {
       if (token !== current.loadToken) return;
-      setStatus(listenStatus, "This narration couldn't be found. Please try again later.");
+      setStatus(listenStatus, T.notFoundNarration);
     }
     try {
       const { html } = await fetchArticleText(voice);
@@ -634,17 +714,17 @@
       current.order = located.map((l) => l.index);
       labelSentences();
       const last = timings[timings.length - 1];
-      if (last) $("player-meta").textContent = `About ${fmtDuration((last.AudioOffset + last.Duration) / 1000)} of narration.`;
+      if (last) $("player-meta").textContent = T.aboutLength(fmtDuration((last.AudioOffset + last.Duration) / 1000));
       if (serverPage) {
         // The page's h1 is in the server intro; the narrated title in the text becomes a plain line (still highlighted).
         body.querySelectorAll("h1").forEach((h) => { const p = document.createElement("p"); p.className = "spoken-title"; p.append(...h.childNodes); h.replaceWith(p); });
       } else if (!body.querySelector("h1")) body.prepend(Object.assign(document.createElement("h1"), { textContent: toName(hit.title) }));
-      if (pendingStart) setStatus(listenStatus, `Press play to start at ${fmtTime(pendingStart)}.`);
+      if (pendingStart) setStatus(listenStatus, T.pressPlayAt(fmtTime(pendingStart)));
     } catch (e) {
       if (token !== current.loadToken) return;
       body.innerHTML = "";
       if (!serverPage) body.append(Object.assign(document.createElement("h1"), { textContent: toName(hit.title) }));
-      body.append(Object.assign(document.createElement("p"), { className: "error", textContent: "The article text couldn't be loaded. The audio still plays; please try again later." }));
+      body.append(Object.assign(document.createElement("p"), { className: "error", textContent: T.textFailed }));
     } finally {
       if (token === current.loadToken) articleEl.setAttribute("aria-busy", "false");
     }
@@ -664,8 +744,8 @@
     };
     const feedback = $("feedback-link");
     feedback.href = "https://docs.google.com/forms/d/e/1FAIpQLSfA2V9zQwxoWua2KflFRjWdOiunROELhnpcnhvVPFzbm7-ZxA/viewform?usp=header";
-    feedback.textContent = "Ask us to narrate this article";
-    if (indexFailed) setStatus(listenStatus, "We couldn't check whether this article has narration. Please reload to try again.");
+    feedback.textContent = T.askNarrate;
+    if (indexFailed) setStatus(listenStatus, T.indexFailed);
     if (summary) showSummary(summary.extract || "", summary);
     else getSummary(title).then((d) => { if (token === current.loadToken) showSummary(d.extract || "", d); }).catch(() => {});
     try {
@@ -683,10 +763,10 @@
       const h1 = Object.assign(document.createElement("h1"), { textContent: toName(title) });
       const p = document.createElement("p");
       p.className = "error";
-      p.textContent = "We couldn't find this article. Check the spelling or search for another topic.";
+      p.textContent = T.noArticle;
       body.append(h1, p);
       $("no-audio").hidden = true;
-      setStatus(listenStatus, "There's nothing to play for this title.");
+      setStatus(listenStatus, T.nothingToPlay);
       $("robots-meta").setAttribute("content", "noindex, follow");
     } finally {
       if (token === current.loadToken) articleEl.setAttribute("aria-busy", "false");
@@ -707,12 +787,12 @@
       const page = thumb.own ? imagePage(info?.thumbnail?.source) : imagePage(thumb.source);
       if (page) {
         const caption = document.createElement("figcaption");
-        caption.append(Object.assign(document.createElement("a"), { href: page, textContent: "Image: Wikimedia", target: "_blank", rel: "noopener" }));
+        caption.append(Object.assign(document.createElement("a"), { href: page, textContent: T.imageCredit, target: "_blank", rel: "noopener" }));
         figure.append(caption);
       }
       el.append(figure);
     }
-    el.append(Object.assign(document.createElement("span"), { className: "summary-label", textContent: "In short" }), document.createTextNode(text));
+    el.append(Object.assign(document.createElement("span"), { className: "summary-label", textContent: T.inShort }), document.createTextNode(text));
   }
 
   // ---------------------------------------------------------------- voices
@@ -761,7 +841,7 @@
       audio.load();
     }
     titleSentences();
-    setStatus(listenStatus, `Voice: ${(VOICES[voice] || { label: voice }).label}.`);
+    setStatus(listenStatus, T.voice((VOICES[voice] || { label: voice }).label));
     $("bar-voice").textContent = ` · ${(VOICES[voice] || { label: voice }).label}`;
   }
 
@@ -828,14 +908,14 @@
         if (fixAudioSource(true)) return;
       } catch (e) { /* fall through to the message */ }
     }
-    setStatus(listenStatus, "The audio couldn't be loaded. Please try again later.");
+    setStatus(listenStatus, T.audioFailed);
   });
 
   /** Keyboard access to sentences: one sentence is in the tab order; arrow keys move, Enter or Space plays from it. */
   function titleSentences() {
     const timings = current.timings.get(current.voice) || [];
     current.parts.forEach((spans, index) => {
-      if (timings[index]) spans[0].title = `Play from ${fmtTime(timings[index].start)}`;
+      if (timings[index]) spans[0].title = T.playFrom(fmtTime(timings[index].start));
     });
   }
   function labelSentences() {
@@ -936,10 +1016,10 @@
   function syncPlayButton() {
     const playing = !audio.paused && !audio.ended;
     playBtn.classList.toggle("is-playing", playing);
-    $("play-label").textContent = playing ? "Pause" : audio.currentTime > 1 && !audio.ended ? "Resume" : "Play";
+    $("play-label").textContent = playing ? T.playLabel.pause : audio.currentTime > 1 && !audio.ended ? T.playLabel.resume : T.playLabel.play;
   }
   playBtn.addEventListener("click", () => {
-    if (audio.paused || audio.ended) { engaged = true; audio.play().catch(() => setStatus(listenStatus, "The audio couldn't start. Please try the player below.")); }
+    if (audio.paused || audio.ended) { engaged = true; audio.play().catch(() => setStatus(listenStatus, T.cantStart)); }
     else audio.pause();
   });
   ["play", "pause", "ended", "emptied"].forEach((e) => audio.addEventListener(e, syncPlayButton));
@@ -966,7 +1046,7 @@
       navigator.mediaSession.metadata = new MediaMetadata({
         title: toName(title),
         artist: "TTSReader Wiki",
-        album: "Wikipedia, read aloud",
+        album: T.album,
         artwork: [{ src: "/wiki/favicon2.svg", sizes: "any", type: "image/svg+xml" }],
       });
       navigator.mediaSession.setActionHandler("seekbackward", () => $("back15").click());
@@ -985,7 +1065,7 @@
     let url = audioUrl(current.voice);
     try {
       try { await resolveVoice(current.voice); url = audioUrl(current.voice); } catch (e) { /* use the best guess */ }
-      setStatus(listenStatus, "Preparing your download…");
+      setStatus(listenStatus, T.preparing);
       const res = await fetch(url);
       if (!res.ok) throw new Error(String(res.status));
       const href = URL.createObjectURL(await res.blob());
@@ -994,11 +1074,11 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(href), 60_000);
-      setStatus(listenStatus, "Your download has started.");
+      setStatus(listenStatus, T.downloadStarted);
       track("wiki_download", { article: current.title, voice: current.voice });
     } catch (e) {
       window.open(url, "_blank", "noopener");
-      setStatus(listenStatus, "The MP3 opened in a new tab. Use its menu to save it.");
+      setStatus(listenStatus, T.downloadTab);
       track("wiki_download", { article: current.title, voice: current.voice, fallback: true });
     } finally {
       btn.disabled = false;
@@ -1016,9 +1096,9 @@
     const url = location.href;
     try {
       await navigator.clipboard.writeText(url);
-      setStatus(listenStatus, "Link copied.");
+      setStatus(listenStatus, T.copied);
     } catch (e) {
-      setStatus(listenStatus, `Copy this link: ${url}`);
+      setStatus(listenStatus, T.copyThis(url));
     }
   });
 
@@ -1090,11 +1170,11 @@
   const PREVIEW_HIDE_MS = 250; // grace period to move the pointer from the link into the card
   const card = Object.assign(document.createElement("div"), { className: "link-preview", hidden: true });
   card.setAttribute("aria-hidden", "true"); // a mouse convenience: the link itself is the accessible way in
-  card.innerHTML = '<a class="lp-open" href="/wiki/" rel="nofollow" tabindex="-1"><img class="lp-img" alt="" crossorigin="anonymous"><span class="lp-title"></span></a>'
+  card.innerHTML = '<a class="lp-open" href="' + BASE + '" rel="nofollow" tabindex="-1"><img class="lp-img" alt="" crossorigin="anonymous"><span class="lp-title"></span></a>'
     + '<div class="lp-text"><p class="lp-extract"></p><div class="lp-actions">'
-    + '<div class="lp-player"><span class="lp-player-label">Summary read aloud</span>'
+    + '<div class="lp-player"><span class="lp-player-label">' + T.summaryReadAloud + '</span>'
     + '<audio class="lp-audio" controls preload="none" tabindex="-1"></audio></div>'
-    + '<label class="speak-switch lp-speak"><input type="checkbox" class="speak-toggle" tabindex="-1"> Play link summaries automatically</label>'
+    + '<label class="speak-switch lp-speak"><input type="checkbox" class="speak-toggle" tabindex="-1"> ' + T.autoplaySummaries + '</label>'
     + '<span class="lp-badge"></span></div></div>';
   document.body.append(card);
   const lpImg = card.querySelector(".lp-img");
@@ -1148,9 +1228,10 @@
 
   function previewTitle(a) {
     if (a.dataset.article) return a.dataset.article;
-    const m = /^https:\/\/en\.wikipedia\.org\/wiki\/([^#?]+)$/.exec(a.href);
-    if (!m) return null;
-    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+    const prefix = `${WIKIPEDIA}/wiki/`;
+    const rest = a.href.startsWith(prefix) ? a.href.slice(prefix.length) : "";
+    if (!rest || /[#?]/.test(rest)) return null;
+    try { return decodeURIComponent(rest); } catch (e) { return rest; }
   }
   const previewLink = (el) => {
     const a = el?.closest?.("a[href]");
@@ -1203,7 +1284,7 @@
     card.querySelector(".lp-extract").textContent = info.extract;
     lpPlayer.hidden = !hit;
     if (hit) prepareSummary(hit, token);
-    lpBadge.textContent = hit ? "" : a.target === "_blank" ? "Opens Wikipedia in a new tab" : "Not narrated yet";
+    lpBadge.textContent = hit ? "" : a.target === "_blank" ? T.opensWikipedia : T.notNarrated;
     placeCard(isDocked);
     card.hidden = false;
     if (isDocked) revealDock(); else positionCard(a);
@@ -1342,7 +1423,7 @@
   else {
     history.replaceState({}, "", location.href);
     const fill = () => loadMeta().then((m) => {
-      document.querySelectorAll("[data-article-count]").forEach((el) => { el.textContent = `more than ${(Math.floor(m.count / 1000) * 1000).toLocaleString("en-US")}`; });
+      document.querySelectorAll("[data-article-count]").forEach((el) => { el.textContent = T.moreThan((Math.floor(m.count / 1000) * 1000).toLocaleString(LOCALE)); });
     }).catch(() => {});
     if ("requestIdleCallback" in window) requestIdleCallback(fill, { timeout: 3000 }); else setTimeout(fill, 1500);
   }

@@ -41,6 +41,13 @@
           "region": "us-central1"
         }
       },
+      {
+        "source": "/es/wiki/**",
+        "function": {
+          "functionId": "wikiPage",
+          "region": "us-central1"
+        }
+      },
 { "source": "/studio/**", "destination": "/studio/index.html" },
 { "source": "/ar/studio/**", "destination": "/ar/studio/index.html" },
 { "source": "/de/studio/**", "destination": "/de/studio/index.html" },
@@ -302,6 +309,24 @@
           {
             "key": "Cache-Control",
             "value": "public, max-age=2592000"
+          }
+        ]
+      },
+      {
+        "source": "/es/wiki/data/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=86400"
+          }
+        ]
+      },
+      {
+        "source": "/es/wiki/",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=300"
           }
         ]
       },

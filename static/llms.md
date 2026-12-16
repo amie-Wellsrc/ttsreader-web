@@ -26,6 +26,7 @@ TTSReader offering includes:
 - [Affiliate Program](https://ttsreader.com/affiliate/): Partner with TTSReader
 - [Contact](https://ttsreader.com/contact/): Get in touch
 - [TTSReader Wiki](https://ttsreader.com/wiki/): Pre-rendered. Wikipedia articles read aloud by natural-sounding AI voices, with sentence highlighting. More than 44,000 articles available.
+- [TTSReader Wiki en español](https://ttsreader.com/es/wiki/): Pre-rendered. Spanish Wikipedia articles read aloud. More than 44,000 articles available.
 Powered by TTSReader's Text To Speech.
 
 ## Docs & Guides

@@ -13,13 +13,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-
-const [, , input, outArg] = process.argv;
-if (!input) {
-  console.error("Usage: node tools/wiki/shard-index.mjs <EN-consolidated-log.txt> [outDir]");
-  process.exit(1);
-}
-const outDir = resolve(outArg || "static/wiki/data");
+import { fileURLToPath } from "node:url";
 
 export function fnv1a(str) {
   let h = 0x811c9dc5;
@@ -36,16 +30,8 @@ export function djb2(str) {
 }
 export const shardOf = (lower) => (fnv1a(lower) & 0xff).toString(16).padStart(2, "0");
 
-const lines = readFileSync(input, "utf8").split(/\r?\n/).filter(Boolean);
-const articles = new Map(); // Title -> { Voice: id }
-let skipped = 0;
-for (const line of lines) {
-  const parts = line.split(":");
-  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) { skipped++; continue; }
-  const [title, id, voice] = parts;
-  if (!articles.has(title)) articles.set(title, {});
-  articles.get(title)[voice] = id;
-}
+/** Writes idx/, titles.bin and meta.json for a Map of Title -> { Voice: id }. Used for every language. */
+export function writeIndex(articles, outDir, skipped = 0) {
 
 const shards = new Map();
 for (const [title, voices] of articles) {
@@ -88,3 +74,24 @@ writeFileSync(join(outDir, "meta.json"), JSON.stringify(meta));
 
 console.log(`${n} articles, ${skipped} skipped lines, largest shard ${(maxBytes / 1024).toFixed(1)} KB, bloom ${(m / 8 / 1024).toFixed(1)} KB`);
 console.log(JSON.stringify(meta));
+}
+
+// CLI (English): lines "Title:synthesisId:Voice".
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [, , input, outArg] = process.argv;
+  if (!input) {
+    console.error("Usage: node tools/wiki/shard-index.mjs <EN-consolidated-log.txt> [outDir]");
+    process.exit(1);
+  }
+  const lines = readFileSync(input, "utf8").split(/\r?\n/).filter(Boolean);
+  const articles = new Map(); // Title -> { Voice: id }
+  let skipped = 0;
+  for (const line of lines) {
+    const parts = line.split(":");
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) { skipped++; continue; }
+    const [title, id, voice] = parts;
+    if (!articles.has(title)) articles.set(title, {});
+    articles.get(title)[voice] = id;
+  }
+  writeIndex(articles, resolve(outArg || "static/wiki/data"), skipped);
+}

@@ -12,6 +12,10 @@
 //   --out DIR                             where the 256 files go (default ../../static/wiki/data/meta)
 //   --cache DIR                           per-article results, so an interrupted run resumes (default ./.cache/meta)
 //   --no-write                            build and report, but don't write the 256 files
+//   --lang es                             Spanish: static/es/wiki/data, voices Jorge and Dalia (default: en)
+//   --html-dir DIR                        Spanish only: read the article HTML from the local scrape folder
+//                                         (<Title>_<date>/articles/<Title>_articlecontent.html) instead of Azure,
+//                                         until it is uploaded next to the audio (tools/wiki/upload-es-html.mjs)
 //
 // Reads (nothing is written anywhere but --out and --cache):
 //   static/wiki/data/idx/*.json           the narrated titles and their voice IDs (from shard-index.mjs)
@@ -44,13 +48,17 @@ import { parseHTML } from "linkedom";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = parseArgs(process.argv.slice(2));
-const IDX = resolve(here, "../../static/wiki/data/idx");
-const OUT = resolve(args.out || resolve(here, "../../static/wiki/data/meta"));
-const CACHE = resolve(args.cache || resolve(here, ".cache/meta"));
+const LANG = args.lang === "es" ? "es" : "en";
+const DATA = LANG === "en" ? "../../static/wiki/data" : `../../static/${LANG}/wiki/data`;
+const IDX = resolve(here, `${DATA}/idx`);
+const OUT = resolve(args.out || resolve(here, `${DATA}/meta`));
+const CACHE = resolve(args.cache || resolve(here, LANG === "en" ? ".cache/meta" : `.cache/meta-${LANG}`));
+const HTML_DIR = args["html-dir"] ? resolve(args["html-dir"]) : null;
+const WIKI = `https://${LANG}.wikipedia.org`;
 const CONCURRENCY = Number(args.concurrency) || 12;
 const AZURE = "https://ttsreaderstorage.blob.core.windows.net/tts-outputs/";
 const UA = "TTSReaderWiki-metadata/1.0 (https://ttsreader.com/wiki/)";
-const VOICE_ORDER = ["MaleJohn", "FemaleNova"];
+const VOICE_ORDER = LANG === "es" ? ["MaleJorge", "FemaleDalia"] : ["MaleJohn", "FemaleNova"];
 const NEEDS_REVIEW_BELOW = 0.9; // share of narrated sentences found in the text
 
 // ---------------------------------------------------------------- hashing and naming (identical to static/wiki/wiki.js)
@@ -70,10 +78,27 @@ function folderCandidates(title) {
     encodeURIComponent(once.replace(/'/g, "%27")),
     encodeURIComponent(once.replace(/'/g, "%27").replace(/%2C/g, ","))])]; // apostrophe encoded twice, brackets left as they are (e.g. Cuckoo%2527s_Nest_(film))
 }
+// Spanish narrations are stored under "es-" + the title with :*?"<>|\/ replaced by "_" (build-es-index.mjs).
+const esStoredName = (title) => "es-" + toKey(title).replace(/[:*?"<>|\\/]/g, "_");
+const esFolderCandidates = (title) => { const n = esStoredName(title); return [...new Set([encodeURIComponent(n), encodeURIComponent(n).replace(/'/g, "%27"), encodeURI(n)])]; };
+const folderCandidatesFor = (title) => (LANG === "es" ? esFolderCandidates(title) : folderCandidates(title));
+// The local scrape: one folder per article, "<stored name without es->_<yyyymmdd>".
+let htmlDirIndex = null;
+function localHtml(title) {
+  if (!HTML_DIR) return null;
+  if (!htmlDirIndex) {
+    htmlDirIndex = new Map();
+    for (const d of readdirSync(HTML_DIR)) { const m = /^(.+)_\d{8}$/.exec(d); if (m && !htmlDirIndex.has(m[1])) htmlDirIndex.set(m[1], d); }
+  }
+  const name = esStoredName(title).slice(3), dir = htmlDirIndex.get(name);
+  const file = dir && join(HTML_DIR, dir, "articles", `${name}_articlecontent.html`);
+  return file && existsSync(file) ? readFileSync(file, "utf8") : null;
+}
+const NOT_ARTICLE_NS = /^(File|Special|Help|Category|Template|Wikipedia|Portal|Talk|Archivo|Especial|Ayuda|Categor[ií]a|Plantilla|Discusi[oó]n|Usuario|Imagen):/i;
 function linkTitle(href) {
   if (!/^(\.\/|\/wiki\/)/.test(href) || href.startsWith("/wiki/?")) return null;
   const path = href.replace(/^\.\/|^\/wiki\//, "").split("#")[0].split("?")[0];
-  if (!path || /^(File|Special|Help|Category|Template|Wikipedia|Portal|Talk):/i.test(path)) return null;
+  if (!path || NOT_ARTICLE_NS.test(path)) return null;
   try { return decodeURIComponent(path); } catch (e) { return path; }
 }
 
@@ -86,7 +111,7 @@ for (const file of readdirSync(IDX).filter((f) => f.endsWith(".json")).sort()) {
 // Voices the narration pipeline filed under the wrong article (checked 15 Dec 2026). "to" moves the narration to the
 // article it actually reads, keeping its files where they are; null drops it (a narration of a much older text).
 // The wrong voices are also removed from static/wiki/data/idx, so the ids are kept here.
-const VOICE_FIXES = {
+const VOICE_FIXES = LANG !== "en" ? {} : {
   Common_sense: { FemaleNova: { to: "Common_Sense", id: "3d136d13-12b5-4a86-8682-d43eff402673" } },  // reads the pamphlet Common Sense
   Ice_Age: { FemaleNova: { to: "Ice_age", id: "b37403af-19ad-4d16-b326-bb3ad2885ebe" } },
   Foreign_Policy: { FemaleNova: { to: "Foreign_policy", id: "3e481c3f-30cd-4e12-9f86-c8aca596705a" } },
@@ -176,12 +201,16 @@ function loosen(text, withMap) {
   return { text: out, map };
 }
 // Finds each narrated sentence in the text, in order: as spoken first, then loosely. Returns [{ index, start, end }].
+// The narration's spoken credits ("Sourced from Wikipedia." "May, 2025." "Produced by T.T.S.Reader dot com.", and the
+// Spanish "Fuente: Wikipedia." "Junio de 2025." "Producido por …") are not article text. Skipped, so a loose match
+// can't land on similar words far down the article (a "Fuente: … Wikipedia" source note) and lose every later sentence.
+const SPOKEN_CREDIT = /^(?:sourced from wikipedia|fuente: wikipedia|produced by t\.t\.s\.reader|producido por t\.t\.s\.reader|\p{L}+,? (?:de )?\d{4}\.?$)/iu;
 function locateSentences(fullText, timings) {
   const found = [];
   let cursor = 0, loose = null;
   timings.forEach((t, index) => {
     const text = decodeEntities(String(t.Text || "").trim());
-    if (!text) return;
+    if (!text || SPOKEN_CREDIT.test(text)) return;
     let at = fullText.indexOf(text, cursor), end = at + text.length;
     if (at === -1) {
       loose ||= loosen(fullText, true);
@@ -206,14 +235,14 @@ const cacheFile = (title) => join(CACHE, `${createHash("sha1").update(title).dig
 async function buildArticle({ title, voices }) {
   const order = VOICE_ORDER.filter((v) => voices[v]).concat(Object.keys(voices).filter((v) => !VOICE_ORDER.includes(v)));
   const rec = { title, name: toName(title), voices: {}, chapters: [], words: 0, narrated: null, related: [],
-    source: { type: "wikipedia", lang: "en", url: `https://en.wikipedia.org/wiki/${encodeURIComponent(toKey(title))}` },
+    source: { type: "wikipedia", lang: LANG, url: `${WIKI}/wiki/${encodeURIComponent(toKey(title))}` },
     status: "ok" };
 
   // Timings per voice, finding each voice's real folder (404s cost nothing).
   const timings = {};
   for (const voice of order) {
     const { id, from } = typeof voices[voice] === "string" ? { id: voices[voice] } : voices[voice];
-    for (const folder of folderCandidates(from || title)) {
+    for (const folder of folderCandidatesFor(from || title)) {
       const t = await get(`${AZURE}${folder}/${id}/0001.sentence.json`, "json");
       if (!t) continue;
       bytesIn += JSON.stringify(t).length;
@@ -227,9 +256,15 @@ async function buildArticle({ title, voices }) {
 
   // The article HTML: copied separately, so it has its own naming variant (same search as wiki.js).
   let html = null;
-  for (const voice of order) {
+  if (HTML_DIR) {
+    // Local scrape (Spanish, before the upload): the page will read it from the first voice's folder once uploaded.
+    html = localHtml(title);
+    const first = order.find((v) => rec.voices[v].folder);
+    if (html && first) rec.voices[first].htmlFolder = rec.voices[first].folder;
+  }
+  for (const voice of HTML_DIR ? [] : order) {
     const tried = new Set();
-    for (const folder of [rec.voices[voice].folder, ...folderCandidates(title)].filter(Boolean)) {
+    for (const folder of [rec.voices[voice].folder, ...folderCandidatesFor(title)].filter(Boolean)) {
       if (tried.has(folder)) continue;
       tried.add(folder);
       html = await get(`${AZURE}${folder}/${rec.voices[voice].id}/${folder}.html`, "text");
@@ -261,8 +296,10 @@ async function buildArticle({ title, voices }) {
   for (const voice of Object.keys(timings)) {
     const found = locateSentences(fullText, timings[voice]);
     const spoken = timings[voice].filter((t) => String(t.Text || "").trim()).length;
-    // The first sentences are the spoken title, "Sourced from Wikipedia." and the date, which aren't in the text.
-    rec.voices[voice].aligned = spoken ? Math.round(Math.min(1, found.length / Math.max(1, spoken - 4)) * 1000) / 1000 : 0;
+    // The spoken credits aren't in the text: "Sourced from Wikipedia.", the date and "Produced by…" (the Spanish
+    // narrations say them twice, at the start and the end), plus the spoken title.
+    const credits = timings[voice].filter((t) => SPOKEN_CREDIT.test(decodeEntities(String(t.Text || "").trim()))).length;
+    rec.voices[voice].aligned = spoken ? Math.round(Math.min(1, found.length / Math.max(1, spoken - credits - 1)) * 1000) / 1000 : 0;
     let f = 0;
     for (const h of headings) {
       while (f < found.length && found[f].start < h.at) f++;
@@ -273,10 +310,12 @@ async function buildArticle({ title, voices }) {
   rec.chapters = headings.map(({ id, title: t, level, start }) => ({ id, title: t, level, start }));
   if (Math.min(...Object.keys(timings).map((v) => rec.voices[v].aligned)) < NEEDS_REVIEW_BELOW) rec.status = "needs-review";
 
-  // The narration's own spoken date ("May, 2025."), among the first sentences.
-  const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  // The narration's own spoken date ("May, 2025." / "Junio de 2025."), among the first sentences.
+  const months = LANG === "es"
+    ? ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+    : ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
   for (const t of (timings[order.find((v) => timings[v])] || []).slice(0, 6)) {
-    const m = /^([A-Za-z]+),?\s+(\d{4})\.?$/.exec(String(t.Text || "").trim());
+    const m = /^(\p{L}+),?\s+(?:de\s+)?(\d{4})\.?$/u.exec(String(t.Text || "").trim());
     if (m && months.includes(m[1].toLowerCase())) { rec.narrated = `${m[2]}-${String(months.indexOf(m[1].toLowerCase()) + 1).padStart(2, "0")}`; break; }
   }
 
@@ -332,7 +371,7 @@ const wd = existsSync(WD_CACHE) ? JSON.parse(readFileSync(WD_CACHE, "utf8")) : {
 const needWiki = [...records.keys()].filter((t) => !(t in wd));
 for (let i = 0; i < needWiki.length; i += 50) {
   const batch = needWiki.slice(i, i + 50);
-  const url = "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1"
+  const url = `${WIKI}/w/api.php?action=query` + "&format=json&formatversion=2&redirects=1"
     + "&prop=pageprops|pageimages&ppprop=wikibase_item&piprop=name&maxlag=5&titles=" + encodeURIComponent(batch.map(toName).join("|"));
   const data = await get(url, "json");
   await sleep(API_PAUSE_MS);
@@ -356,10 +395,10 @@ if (needWiki.length) console.log();
 const needDesc = [...new Set([...records.keys()].map((t) => wd[t]?.wikidata).filter(Boolean))].filter((id) => !(`desc:${id}` in wd));
 for (let i = 0; i < needDesc.length; i += 50) {
   const batch = needDesc.slice(i, i + 50);
-  const url = "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=descriptions&languages=en&maxlag=5&ids=" + batch.join("|");
+  const url = "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=descriptions&languages=" + LANG + "&maxlag=5&ids=" + batch.join("|");
   const data = await get(url, "json");
   await sleep(API_PAUSE_MS);
-  for (const id of batch) wd[`desc:${id}`] = data?.entities?.[id]?.descriptions?.en?.value || null;
+  for (const id of batch) wd[`desc:${id}`] = data?.entities?.[id]?.descriptions?.[LANG]?.value || null;
   process.stdout.write(`\rWikidata: ${Math.min(i + 50, needDesc.length)}/${needDesc.length}   `);
   writeFileSync(WD_CACHE, JSON.stringify(wd));
 }
