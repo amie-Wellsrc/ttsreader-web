@@ -55,6 +55,7 @@ Powered by TTSReader's Text To Speech.
 - [Multi-Voice & Multi-Language](https://ttsreader.com/blog/creating-multi-voice-multi-languages-in-ttsreader/): Creating dialogues with multiple voices and languages
 - [Find & Replace](https://ttsreader.com/blog/new-feature-find-replace/): Find and replace feature
 - [Free Podcast Channel](https://ttsreader.com/blog/ttsreader-lets-anyone-create-a-free-podcast-channel/): Create a free podcast channel with TTSReader
+- [TTSReader Wiki: Wikipedia articles, read aloud](https://ttsreader.com/blog/ttsreader-wiki/): What TTSReader Wiki is and how to use it
 - [WikiTTS](https://ttsreader.com/blog/wikitts-listen-freely-wikipedia-articles-on-the-go/): Listen to Wikipedia articles on the go
 - [Free Unlimited TTS](https://ttsreader.com/blog/new-ttsreader-opens-free-unlimited-text-to-speech/): Free unlimited text-to-speech announcement
 - [New Terms & Pricing](https://ttsreader.com/blog/new-terms-pricing-plans/): Updated terms and pricing plans

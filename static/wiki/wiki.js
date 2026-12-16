@@ -13,7 +13,7 @@
  * Every article link is a real link to /wiki/<Title>/; old /wiki/?article=X addresses forward there.
  *
  * Cost rules: no audio bytes until the visitor presses play (preload="none"); the Azure text files of the first
- * article load only once the visitor interacts or the page has been visible for ENGAGE_MS; downloads need sign-in.
+ * article load only once the visitor interacts or the page has been visible for ENGAGE_MS; downloads are free, without sign-in.
  */
 (() => {
   "use strict";
@@ -974,85 +974,32 @@
     } catch (e) { /* optional */ }
   }
 
-  // ---------------------------------------------------------------- download (signed-in members only)
-  const FIREBASE_SDK = ["https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js", "https://www.gstatic.com/firebasejs/8.6.8/firebase-auth.js"];
-  const FIREBASE_CONFIG = {
-    apiKey: "AIzaSyDqtWayB72nqpH81RMSEgUzFDN1ES0hrcY",
-    authDomain: "ttsreader.firebaseapp.com",
-    databaseURL: "https://ttsreader.firebaseio.com",
-    projectId: "ttsreader",
-    messagingSenderId: "656667743185",
-  };
-  let authPromise = null;
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      const s = Object.assign(document.createElement("script"), { src, async: false });
-      s.onload = resolve;
-      s.onerror = () => reject(new Error(`Couldn't load ${src}`));
-      document.head.appendChild(s);
-    });
-  }
-  /** Loads Firebase Auth only when someone wants to download. Resolves with the auth object once the session is known. */
-  function loadAuth() {
-    return (authPromise ||= (async () => {
-      for (const src of FIREBASE_SDK) await loadScript(src);
-      const fb = window.firebase;
-      if (!fb.apps.length) fb.initializeApp(FIREBASE_CONFIG);
-      const auth = fb.auth();
-      await new Promise((resolve) => { const off = auth.onAuthStateChanged(() => { off(); resolve(); }); });
-      return auth;
-    })());
-  }
-  let pendingSignIn = null;
-  async function ensureSignedIn(opener) {
-    const auth = await loadAuth();
-    if (auth.currentUser) return auth.currentUser;
-    const dialog = $("signin-dialog");
-    setStatus($("signin-status"), "");
-    openDialog(dialog, opener);
-    return new Promise((resolve, reject) => {
-      pendingSignIn = { resolve, reject };
-      dialog.addEventListener("close", () => {
-        if (pendingSignIn) { pendingSignIn.reject(new Error("cancelled")); pendingSignIn = null; }
-      }, { once: true });
-    });
-  }
-  $("signin-dialog").addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-provider]");
-    if (!btn) return;
-    const fb = window.firebase;
-    const provider = btn.dataset.provider === "apple" ? new fb.auth.OAuthProvider("apple.com") : new fb.auth.GoogleAuthProvider();
-    setStatus($("signin-status"), "Opening sign-in…");
-    try {
-      const result = await fb.auth().signInWithPopup(provider);
-      const pending = pendingSignIn;
-      pendingSignIn = null;
-      $("signin-dialog").close();
-      pending?.resolve(result.user);
-    } catch (err) {
-      setStatus($("signin-status"), err && err.code === "auth/popup-closed-by-user" ? "Sign-in was cancelled." : "Sign-in didn't work. Please try again.");
-    }
-  });
+  // ---------------------------------------------------------------- download (free, no sign-in)
+  // The MP3 is on Azure, another origin, where the download attribute is ignored. So it is fetched and saved as a file
+  // with a clear name; if that fails (network, CORS), the MP3 opens in a new tab, where it can be saved from the player.
   $("download-btn").addEventListener("click", async () => {
     if (!current.title || !current.voices?.[current.voice]) return;
     const btn = $("download-btn");
     btn.disabled = true;
+    const name = `${toKey(current.title)}_${(VOICES[current.voice] || { label: current.voice }).label}_TTSReader.mp3`;
+    let url = audioUrl(current.voice);
     try {
-      setStatus(listenStatus, "Checking sign-in…");
-      await ensureSignedIn(btn);
-      try { await resolveVoice(current.voice); } catch (e) { /* use the best guess */ }
-      const a = Object.assign(document.createElement("a"), {
-        href: audioUrl(current.voice),
-        download: `${toKey(current.title)}_${(VOICES[current.voice] || { label: current.voice }).label}_TTSReader.mp3`,
-        rel: "nofollow noopener",
-      });
+      try { await resolveVoice(current.voice); url = audioUrl(current.voice); } catch (e) { /* use the best guess */ }
+      setStatus(listenStatus, "Preparing your download…");
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      const href = URL.createObjectURL(await res.blob());
+      const a = Object.assign(document.createElement("a"), { href, download: name });
       document.body.appendChild(a);
       a.click();
       a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
       setStatus(listenStatus, "Your download has started.");
       track("wiki_download", { article: current.title, voice: current.voice });
     } catch (e) {
-      setStatus(listenStatus, e && e.message === "cancelled" ? "" : "Couldn't start the download. Please try again.");
+      window.open(url, "_blank", "noopener");
+      setStatus(listenStatus, "The MP3 opened in a new tab. Use its menu to save it.");
+      track("wiki_download", { article: current.title, voice: current.voice, fallback: true });
     } finally {
       btn.disabled = false;
     }
