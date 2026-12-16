@@ -376,3 +376,11 @@ dialog pre { white-space: pre-wrap; background: var(--bg); border: 1px solid var
   .intro-chapters ol ol { display: none; } /* subsections take too much room on phones; the chapters stay */
   .listen-intro { margin-bottom: 1.25rem; }
 }
+
+/* Narration on request */
+.narrate-box { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.narrate-box progress { width: 100%; height: .5rem; }
+#report-form fieldset { border: 0; padding: 0; margin: 0; }
+#report-form legend { font-weight: 600; margin-bottom: .25rem; }
+#report-form label { display: block; }
+#report-form textarea { width: 100%; box-sizing: border-box; font: inherit; }

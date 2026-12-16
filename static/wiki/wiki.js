@@ -23,7 +23,9 @@
   const LANGS = {
     en: {
       base: "/wiki/", wikipedia: "https://en.wikipedia.org", locale: "en-US",
-      voices: { MaleJohn: { label: "John", description: "male voice" }, FemaleNova: { label: "Nova", description: "female voice" } },
+      voices: { MaleJohn: { label: "John", description: "male voice" }, FemaleNova: { label: "Nova", description: "female voice" },
+        // narrations made on request (wAI voices)
+        MaleMichael: { label: "Michael", description: "male voice" }, FemaleHeart: { label: "Heart", description: "female voice" } },
       t: {
         pageTitleAudio: (name) => `${name}: Wikipedia article read aloud | TTSReader Wiki`,
         pageTitle: (name) => `${name} | TTSReader Wiki`,
@@ -57,11 +59,37 @@
         opensWikipedia: "Opens Wikipedia in a new tab",
         notNarrated: "Not narrated yet",
         moreThan: (n) => `more than ${n}`,
+        // narration on request
+        narrateNote: "Free with a TTSReader account, up to 3 articles a day. Narrated in a male and a female voice, it joins the library for everyone.",
+        narrateBtn: "Narrate this article",
+        signInNarrate: "Sign in to ask for a narration",
+        signInNarrateText: "Asking for a narration is free with a TTSReader account. Listening never needs one.",
+        signingIn: "Opening sign-in…",
+        signInCancelled: "Sign-in was cancelled.",
+        signInFailed: "Sign-in didn't work. Please try again.",
+        asking: "Asking for the narration…",
+        narrating: "Narrating this article…",
+        narratingPct: (p) => `Narrating this article… ${p}%`,
+        narratingTime: (min) => `Narrating this article. It usually takes a few minutes; it has been ${min} min.`,
+        narrateStay: "You can leave this page: the narration goes on, and the article will be here, narrated, when you come back.",
+        queued: "Today's narrations are used up. This article is next in line and will be narrated tomorrow.",
+        queuedAt: (n) => `Today's narrations are used up. This article is number ${n} in line and will be narrated in the next days.`,
+        narrated: "Narrated. Loading the audio…",
+        narrateFailed: "The narration didn't work. It hasn't counted toward your daily limit; please try again later.",
+        narrateUnavailable: "Narration on request isn't available right now. Please try again later.",
+        reportBtn: "Report a problem",
+        reportTitle: "Report a problem with this narration",
+        reportReasons: { pronunciation: "Words are mispronounced", audio: "The audio is broken or cut off", text: "The text is wrong or doesn't match", other: "Something else" },
+        reportNote: "What did you notice? (optional)",
+        reportSend: "Send report",
+        reportSent: "Thank you. The team will review this narration.",
+        reportFailed: "The report couldn't be sent. Please try again later.",
       },
     },
     es: {
       base: "/es/wiki/", wikipedia: "https://es.wikipedia.org", locale: "es-ES",
-      voices: { MaleJorge: { label: "Jorge", description: "voz masculina" }, FemaleDalia: { label: "Dalia", description: "voz femenina" } },
+      voices: { MaleJorge: { label: "Jorge", description: "voz masculina" }, FemaleDalia: { label: "Dalia", description: "voz femenina" },
+        MaleAlex: { label: "Álex", description: "voz masculina" }, FemaleDora: { label: "Dora", description: "voz femenina" } },
       t: {
         pageTitleAudio: (name) => `${name}: artículo de Wikipedia en voz alta | TTSReader Wiki`,
         pageTitle: (name) => `${name} | TTSReader Wiki`,
@@ -95,6 +123,30 @@
         opensWikipedia: "Abre Wikipedia en una pestaña nueva",
         notNarrated: "Aún sin narrar",
         moreThan: (n) => `más de ${n}`,
+        narrateNote: "Gratis con una cuenta de TTSReader, hasta 3 artículos al día. Se narra con una voz masculina y otra femenina y se suma a la biblioteca para todos.",
+        narrateBtn: "Narrar este artículo",
+        signInNarrate: "Inicia sesión para pedir una narración",
+        signInNarrateText: "Pedir una narración es gratis con una cuenta de TTSReader. Para escuchar nunca hace falta.",
+        signingIn: "Abriendo el inicio de sesión…",
+        signInCancelled: "Se canceló el inicio de sesión.",
+        signInFailed: "No se pudo iniciar sesión. Vuelve a intentarlo.",
+        asking: "Pidiendo la narración…",
+        narrating: "Narrando este artículo…",
+        narratingPct: (p) => `Narrando este artículo… ${p} %`,
+        narratingTime: (min) => `Narrando este artículo. Suele tardar unos minutos; lleva ${min} min.`,
+        narrateStay: "Puedes salir de esta página: la narración sigue y, cuando vuelvas, el artículo estará aquí, narrado.",
+        queued: "Las narraciones de hoy se han agotado. Este artículo es el siguiente y se narrará mañana.",
+        queuedAt: (n) => `Las narraciones de hoy se han agotado. Este artículo es el número ${n} de la cola y se narrará en los próximos días.`,
+        narrated: "Narrado. Cargando el audio…",
+        narrateFailed: "La narración no funcionó. No cuenta para tu límite diario; vuelve a intentarlo más tarde.",
+        narrateUnavailable: "La narración a petición no está disponible ahora. Vuelve a intentarlo más tarde.",
+        reportBtn: "Avisar de un problema",
+        reportTitle: "Avisar de un problema con esta narración",
+        reportReasons: { pronunciation: "Hay palabras mal pronunciadas", audio: "El audio falla o se corta", text: "El texto está mal o no coincide", other: "Otra cosa" },
+        reportNote: "¿Qué has notado? (opcional)",
+        reportSend: "Enviar aviso",
+        reportSent: "Gracias. El equipo revisará esta narración.",
+        reportFailed: "No se pudo enviar el aviso. Vuelve a intentarlo más tarde.",
       },
     },
   };
@@ -594,8 +646,12 @@
     root.classList.add("is-article");
     const token = current.loadToken;
     $("search").value = data.name || toName(data.title);
-    history.replaceState({ article: data.title }, "", location.href);
-    if (!data.narrated) return startPlainServerPage(data.title, token);
+    // ?narrated=… (set when a narration on request finished, to skip the cached copy) isn't part of the address
+    const clean = new URL(location.href);
+    clean.searchParams.delete("narrated");
+    history.replaceState({ article: data.title }, "", clean.href);
+    if (!data.narrated) { narration.init(data.title, data.narration || null); return startPlainServerPage(data.title, token); }
+    $("report-btn").hidden = false;
     const voices = {};
     for (const [v, x] of Object.entries(data.voices || {})) {
       voices[v] = x.id;
@@ -1099,6 +1155,179 @@
       setStatus(listenStatus, T.copied);
     } catch (e) {
       setStatus(listenStatus, T.copyThis(url));
+    }
+  });
+
+  // ---------------------------------------------------------------- sign-in (Firebase Auth, loaded only when needed)
+  const FIREBASE_SDK = ["https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js", "https://www.gstatic.com/firebasejs/8.6.8/firebase-auth.js"];
+  const FIREBASE_CONFIG = {
+    apiKey: "AIzaSyDqtWayB72nqpH81RMSEgUzFDN1ES0hrcY",
+    authDomain: "ttsreader.firebaseapp.com",
+    databaseURL: "https://ttsreader.firebaseio.com",
+    projectId: "ttsreader",
+    messagingSenderId: "656667743185",
+  };
+  let authPromise = null;
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const el = Object.assign(document.createElement("script"), { src, async: false });
+      el.onload = resolve;
+      el.onerror = () => reject(new Error(`Couldn't load ${src}`));
+      document.head.appendChild(el);
+    });
+  }
+  /** Resolves with Firebase Auth once the session is known. */
+  function loadAuth() {
+    return (authPromise ||= (async () => {
+      for (const src of FIREBASE_SDK) await loadScript(src);
+      const fb = window.firebase;
+      if (!fb.apps.length) fb.initializeApp(FIREBASE_CONFIG);
+      const auth = fb.auth();
+      await new Promise((resolve) => { const off = auth.onAuthStateChanged(() => { off(); resolve(); }); });
+      return auth;
+    })().catch((e) => { authPromise = null; throw e; }));
+  }
+  let pendingSignIn = null;
+  /** The signed-in user, after asking them to sign in if needed. Rejects when they close the dialog. */
+  async function ensureSignedIn(opener) {
+    const auth = await loadAuth();
+    if (auth.currentUser) return auth.currentUser;
+    const dialog = $("signin-dialog");
+    setStatus($("signin-status"), "");
+    openDialog(dialog, opener);
+    return new Promise((resolve, reject) => {
+      pendingSignIn = { resolve, reject };
+      dialog.addEventListener("close", () => {
+        if (pendingSignIn) { pendingSignIn.reject(new Error("cancelled")); pendingSignIn = null; }
+      }, { once: true });
+    });
+  }
+  $("signin-dialog")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-provider]");
+    if (!btn) return;
+    const fb = window.firebase;
+    const provider = btn.dataset.provider === "apple" ? new fb.auth.OAuthProvider("apple.com") : new fb.auth.GoogleAuthProvider();
+    setStatus($("signin-status"), T.signingIn);
+    try {
+      const result = await fb.auth().signInWithPopup(provider);
+      const pending = pendingSignIn;
+      pendingSignIn = null;
+      $("signin-dialog").close();
+      pending?.resolve(result.user);
+    } catch (err) {
+      setStatus($("signin-status"), err && err.code === "auth/popup-closed-by-user" ? T.signInCancelled : T.signInFailed);
+    }
+  });
+
+  // ---------------------------------------------------------------- narration on request (the wikiNarrate function)
+  // The address is in the page (<meta name="wiki-narrate-api">); without it, the page keeps the "ask us" form link.
+  // The staging function is never used from the live site.
+  const NARRATE_API = ((api) => (/(^|\.)ttsreader\.com$/.test(location.hostname) && /aireaderco/.test(api) ? "" : api))(
+    document.querySelector('meta[name="wiki-narrate-api"]')?.content || "");
+  const narration = (() => {
+    let title = null, timer = null, startedAt = null;
+    const box = $("narrate-box"), btn = $("narrate-btn"), status = $("narrate-status"), bar = $("narrate-progress");
+    const api = async (method, body, user) => {
+      const headers = { "Content-Type": "application/json" };
+      if (user) headers.Authorization = `Bearer ${await user.getIdToken()}`;
+      const url = method === "GET" ? `${NARRATE_API}?lang=${LANG}&title=${encodeURIComponent(title)}` : NARRATE_API;
+      const r = await fetch(url, { method, headers, ...(body ? { body: JSON.stringify({ lang: LANG, ...body }) } : {}) });
+      const json = await r.json().catch(() => ({}));
+      return { status: r.status, json };
+    };
+    function stop() { clearTimeout(timer); timer = null; }
+    function poll(ms) { stop(); timer = setTimeout(check, ms); }
+    async function check() {
+      try {
+        const { status: code, json } = await api("GET");
+        if (code >= 500 && code !== 502) throw new Error(String(code));
+        show(json);
+      } catch (e) { poll(30_000); }
+    }
+    function show(view) {
+      if (!view || view.status === "none" || view.status === "hidden") { btn.hidden = view?.status === "hidden"; bar.hidden = true; return; }
+      if (view.status === "ready") {
+        stop();
+        btn.hidden = true; bar.hidden = true;
+        setStatus(status, T.narrated);
+        // a fresh address, so the cached "not narrated" copy of this page isn't served; then the clean address again
+        location.replace(`${location.pathname}?narrated=${Date.now()}${location.hash}`);
+        return;
+      }
+      if (view.status === "failed") { stop(); btn.hidden = false; btn.disabled = false; bar.hidden = true; setStatus(status, T.narrateFailed); return; }
+      btn.hidden = true;
+      if (view.status === "queued") {
+        bar.hidden = true;
+        setStatus(status, view.position > 1 ? T.queuedAt(view.position) : T.queued);
+        return poll(5 * 60_000);
+      }
+      // starting / rendering
+      startedAt = view.startedAt || startedAt || Date.now();
+      const pcts = Object.values(view.voices || {}).map((v) => v.progress).filter((p) => typeof p === "number");
+      const pct = pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
+      bar.hidden = pct === null;
+      if (pct !== null) bar.value = pct;
+      const min = Math.max(1, Math.round((Date.now() - startedAt) / 60_000));
+      setStatus(status, `${pct !== null ? T.narratingPct(pct) : min > 1 ? T.narratingTime(min) : T.narrating} ${T.narrateStay}`);
+      poll(10_000);
+    }
+    btn?.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        const user = await ensureSignedIn(btn);
+        setStatus(status, T.asking);
+        const { status: code, json } = await api("POST", { title }, user);
+        if (json.error) {
+          if (json.error.code === "already" && json.error.url) { location.replace(json.error.url); return; }
+          setStatus(status, code === 401 ? T.signInFailed : code >= 500 ? T.narrateUnavailable : json.error.message);
+          btn.disabled = false;
+          return;
+        }
+        track("wiki_narrate_request", { article: title, lang: LANG });
+        show(json);
+      } catch (e) {
+        btn.disabled = false;
+        if (e?.message !== "cancelled") setStatus(status, T.narrateUnavailable);
+      }
+    });
+    return {
+      /** A page without narration: offers the button, or shows the narration already under way. */
+      init(t, view) {
+        if (!NARRATE_API || !box) return;
+        title = t;
+        box.hidden = false;
+        $("webplayer-link").classList.remove("btn-primary");
+        if (view) show(view); else check();
+      },
+    };
+  })();
+
+  // "Report a problem" (narrated pages): a reason and a note, to the team's review list.
+  $("report-btn")?.addEventListener("click", () => {
+    if (!NARRATE_API) { location.href = $("feedback-link").href; return; }
+    setStatus($("report-status"), "");
+    $("report-send").disabled = false;
+    openDialog($("report-dialog"), $("report-btn"));
+  });
+  $("report-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const reason = form.reason.value;
+    if (!reason) return;
+    $("report-send").disabled = true;
+    try {
+      const user = await loadAuth().then((a) => a.currentUser).catch(() => null);
+      const headers = { "Content-Type": "application/json" };
+      if (user) headers.Authorization = `Bearer ${await user.getIdToken()}`;
+      const r = await fetch(NARRATE_API, { method: "POST", headers,
+        body: JSON.stringify({ action: "report", lang: LANG, title: current.title, reason, note: form.note.value }) });
+      if (!r.ok) throw new Error(String(r.status));
+      setStatus($("report-status"), T.reportSent);
+      track("wiki_report", { article: current.title, reason });
+      setTimeout(() => $("report-dialog").close(), 1500);
+    } catch (err) {
+      setStatus($("report-status"), T.reportFailed);
+      $("report-send").disabled = false;
     }
   });
 

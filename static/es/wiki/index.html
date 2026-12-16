@@ -8,7 +8,7 @@
   <meta property="og:site_name" content="TTSReader Text to Speech">
   <link rel="preload" href="/fonts/vendor/jost/jost-v4-latin-regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preconnect" href="https://es.wikipedia.org" crossorigin>
-  <link rel="stylesheet" href="/wiki/wiki.css?v=20261216q">
+  <link rel="stylesheet" href="/wiki/wiki.css?v=20261216n">
   <!-- wiki:head: per-page tags. The wikiPage function replaces everything up to /wiki:head for article pages. -->
   <title>TTSReader Wiki: artículos de Wikipedia leídos en voz alta por voces naturales de IA</title>
   <meta name="description" content="Más de 44.000 artículos de Wikipedia en español leídos en voz alta por voces naturales de IA. Sigue cada frase resaltada mientras escuchas. Gratis, de TTSReader.">
@@ -48,7 +48,9 @@
   }
   </script>
   <!-- /wiki:head -->
-  <script defer src="/wiki/wiki.js?v=20261216w"></script>
+  <!-- Narration on request: the wikiNarrate function. Staging (aireaderco) until it is deployed for production. -->
+  <meta name="wiki-narrate-api" content="https://us-central1-aireaderco.cloudfunctions.net/wikiNarrate">
+  <script defer src="/wiki/wiki.js?v=20261216n"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Ir al contenido</a>
@@ -315,6 +317,12 @@
         <div id="no-audio" hidden>
           <p>Este artículo aún no está narrado, pero el <a href="/player/">reproductor de texto a voz de TTSReader</a> puede leerlo en voz alta ahora mismo.</p>
           <a class="btn btn-primary" id="webplayer-link" href="/player/">Escúchalo con TTSReader</a>
+          <div class="narrate-box stack" id="narrate-box" hidden>
+            <p>O pide que se narre para la biblioteca. Gratis con una cuenta de TTSReader, hasta 3 artículos al día.</p>
+            <button class="btn btn-primary" type="button" id="narrate-btn">Narrar este artículo</button>
+            <progress id="narrate-progress" max="100" hidden></progress>
+            <p class="status" id="narrate-status" role="status" aria-live="polite"></p>
+          </div>
         </div>
         <p class="status" id="listen-status" role="status" aria-live="polite"></p>
       </section>
@@ -323,6 +331,7 @@
       <button class="btn" type="button" id="share-btn">Copiar enlace para compartir</button>
       <a class="btn" id="source-link" href="https://es.wikipedia.org/" target="_blank" rel="noopener">Leer en Wikipedia</a>
       <button class="btn" type="button" id="license-btn">Licencia y reutilización</button>
+      <button class="btn" type="button" id="report-btn" hidden>Avisar de un problema</button>
       <a class="btn" id="feedback-link" href="https://forms.gle/AsCTP6tDif6CQovG7" rel="noopener">Enviar comentarios</a>
     </aside>
     <div class="preview-slot">
@@ -349,6 +358,35 @@
   </nav>
   <p>Texto de los artículos de Wikipedia bajo CC BY-SA 4.0. Sin afiliación con la Fundación Wikimedia.</p>
 </footer>
+
+<dialog id="signin-dialog" aria-labelledby="signin-h">
+  <form method="dialog"><button class="btn btn-icon dialog-close" aria-label="Cerrar">✕</button></form>
+  <h2 id="signin-h">Inicia sesión para pedir una narración</h2>
+  <p>Pedir una narración es gratis con una cuenta de TTSReader. Para escuchar nunca hace falta.</p>
+  <div class="stack">
+    <button class="btn btn-primary" type="button" data-provider="google">Iniciar sesión con Google</button>
+    <button class="btn" type="button" data-provider="apple">Iniciar sesión con Apple</button>
+  </div>
+  <p class="status" id="signin-status" role="status" aria-live="polite"></p>
+</dialog>
+
+<dialog id="report-dialog" aria-labelledby="report-h">
+  <form method="dialog"><button class="btn btn-icon dialog-close" aria-label="Cerrar">✕</button></form>
+  <h2 id="report-h">Avisar de un problema con esta narración</h2>
+  <form id="report-form" class="stack">
+    <fieldset class="stack">
+      <legend>¿Qué falla?</legend>
+      <label><input type="radio" name="reason" value="pronunciation" required> Hay palabras mal pronunciadas</label>
+      <label><input type="radio" name="reason" value="audio"> El audio falla o se corta</label>
+      <label><input type="radio" name="reason" value="text"> El texto está mal o no coincide</label>
+      <label><input type="radio" name="reason" value="other"> Otra cosa</label>
+    </fieldset>
+    <label for="report-note">¿Qué has notado? (opcional)</label>
+    <textarea id="report-note" name="note" rows="3" maxlength="500"></textarea>
+    <button class="btn btn-primary" type="submit" id="report-send">Enviar aviso</button>
+    <p class="status" id="report-status" role="status" aria-live="polite"></p>
+  </form>
+</dialog>
 
 <dialog id="license-dialog" aria-labelledby="license-h">
   <form method="dialog"><button class="btn btn-icon dialog-close" aria-label="Cerrar">✕</button></form>
