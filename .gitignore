@@ -3,3 +3,6 @@ public
 /resources
 .netlify
 .hugo_build.lock
+
+# TTSReader Wiki data script cache (tools/wiki/build-article-meta.mjs)
+/tools/wiki/.cache

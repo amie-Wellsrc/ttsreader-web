@@ -1,7 +1,11 @@
 User-agent: *
 {{ if eq (hugo.Environment) "production" -}}
 Allow: /
+# TTSReader Wiki: the article text and data files are loaded by the page's script; they are not pages of their own.
+Disallow: /wiki/text/
+Disallow: /wiki/data/
 {{ else -}}
 Disallow: /
 {{ end }}
-Sitemap: {{ "sitemap.xml" | absURL -}}
+Sitemap: {{ "sitemap.xml" | absURL }}
+Sitemap: {{ "wiki/sitemap.xml" | absURL -}}

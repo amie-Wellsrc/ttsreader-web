@@ -33,6 +33,13 @@
           "functionId": "functionTtsLong",
           "region": "us-central1"
         }
+      },
+      {
+        "source": "/wiki/**",
+        "function": {
+          "functionId": "wikiPage",
+          "region": "us-central1"
+        }
       }
     ],
     "redirects": [

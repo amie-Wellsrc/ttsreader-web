@@ -7,6 +7,11 @@
  *   /wiki/data/titles.bin      Bloom filter: which in-article links point to narrated articles
  *   /wiki/data/meta.json       article count and Bloom parameters
  *
+ * Article pages (stage 1): /wiki/<Title>/ is rendered by the wikiPage function with the title, chapters and related
+ * articles in the HTML, and the article's data in <script id="wiki-page-data">. This file then loads the text from
+ * /wiki/text/<Title>/article.json and the timings from /wiki/text/<Title>/<Voice>.json (blocked in robots.txt).
+ * Every article link is a real link to /wiki/<Title>/; old /wiki/?article=X addresses forward there.
+ *
  * Cost rules: no audio bytes until the visitor presses play (preload="none"); the Azure text files of the first
  * article load only once the visitor interacts or the page has been visible for ENGAGE_MS; downloads need sign-in.
  */
@@ -27,6 +32,10 @@
   const LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/";
 
   const $ = (id) => document.getElementById(id);
+  /** The server-rendered article's data, or null on the landing page. */
+  const serverPage = (() => {
+    try { return JSON.parse(document.getElementById("wiki-page-data")?.textContent || "null"); } catch (e) { return null; }
+  })();
   const root = document.documentElement;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -50,7 +59,7 @@
   // ---------------------------------------------------------------- small helpers
   const toKey = (title) => String(title || "").trim().replace(/\s+/g, "_");
   const toName = (title) => toKey(title).replace(/_/g, " ");
-  const articleUrl = (title) => `/wiki/?article=${encodeURIComponent(toKey(title))}`;
+  const articleUrl = (title) => `/wiki/${encodeURIComponent(toKey(title))}/`; // same as the wikiPage function's pagePath
   const wikipediaUrl = (title) => `https://en.wikipedia.org/wiki/${encodeURIComponent(toKey(title))}`;
   // The narration pipeline named folders inconsistently for titles with special characters (accents, commas,
   // apostrophes…): some runs URL-encoded the title once, some twice, some with every reserved character encoded.
@@ -58,7 +67,9 @@
   const encFull = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   function folderCandidates(title) {
     const k = toKey(title), once = encodeURIComponent(k);
-    return [...new Set([once, encodeURIComponent(once), encFull(encFull(k)), encodeURIComponent(once.replace(/%2C/g, ",")), encFull(k)])];
+    return [...new Set([once, encodeURIComponent(once), encFull(encFull(k)), encodeURIComponent(once.replace(/%2C/g, ",")), encFull(k),
+      encodeURIComponent(once.replace(/'/g, "%27")),
+    encodeURIComponent(once.replace(/'/g, "%27").replace(/%2C/g, ","))])]; // apostrophe encoded twice, brackets left as they are (e.g. Cuckoo%2527s_Nest_(film))
   }
   const blobBase = (folder, id) => `${AZURE}${folder}/${id}/`;
   const fmtTime = (sec) => {
@@ -164,6 +175,12 @@
   /** Finds the voice's real folder by loading its sentence timings (needed anyway). 404s cost nothing. */
   async function resolveVoice(voice) {
     if (current.folders.has(voice) && current.timings.has(voice)) return;
+    if (serverPage?.narrated) {
+      const timings = await fetchOk(`${serverPage.text}${encodeURIComponent(voice)}.json`, "json");
+      current.timings.set(voice, toSeconds(timings));
+      current.rawTimings.set(voice, timings);
+      return;
+    }
     const id = current.voices[voice];
     for (const folder of folderCandidates(current.title)) {
       try {
@@ -178,6 +195,7 @@
   }
   /** The article HTML and summary were copied separately and have their own naming variant. */
   async function fetchArticleText(voice) {
+    if (serverPage?.narrated) return { html: (await fetchOk(`${serverPage.text}article.json`, "json")).html };
     const id = current.voices[voice];
     const order = [current.folders.get(voice), ...folderCandidates(current.title)].filter(Boolean);
     for (const folder of [...new Set(order)]) {
@@ -191,6 +209,9 @@
 
   // ---------------------------------------------------------------- page meta (title, description, robots, canonical, JSON-LD)
   function setMeta(title, hasAudio) {
+    $("credit-link").href = wikipediaUrl(title); // page links, not head: needed on server pages too
+    $("source-link").href = wikipediaUrl(title);
+    if (serverPage) return; // the wikiPage function wrote the head
     const name = toName(title);
     const pageUrl = `https://ttsreader.com${articleUrl(title)}`;
     const pageTitle = hasAudio
@@ -207,8 +228,6 @@
     $("og-title").setAttribute("content", pageTitle);
     $("og-description").setAttribute("content", description);
     $("og-url").setAttribute("content", pageUrl);
-    $("credit-link").href = wikipediaUrl(title);
-    $("source-link").href = wikipediaUrl(title);
 
     let ld = $("article-ld");
     if (!ld) {
@@ -270,6 +289,7 @@
     body.querySelectorAll("img").forEach((img) => {
       img.loading = "lazy";
       img.decoding = "async";
+      img.crossOrigin = "anonymous"; // Wikimedia allows it; no third-party cookies
       img.alt = img.getAttribute("alt") || "";
       if (img.getAttribute("src")?.startsWith("//")) img.src = `https:${img.getAttribute("src")}`;
       const srcset = img.getAttribute("srcset");
@@ -336,10 +356,14 @@
 
   // ---------------------------------------------------------------- sentence alignment
   /** Concatenates the text of all paragraphs and headings and remembers which text node each character came from. */
+  // Text blocks the narration reads: paragraphs, headings, and Wikipedia's excerpt boxes (text quoted from another
+  // article, written straight into a div). A block inside another block is read with it, not twice.
+  const TEXT_BLOCKS = "p, h1, h2, h3, h4, h5, h6, div.excerpt";
+  const textBlocks = (root) => [...root.querySelectorAll(TEXT_BLOCKS)].filter((el) => !el.parentElement?.closest(TEXT_BLOCKS));
   function buildTextIndex(container) {
     const nodes = [];
     let fullText = "";
-    container.querySelectorAll("p, h1, h2, h3, h4, h5, h6").forEach((block) => {
+    textBlocks(container).forEach((block) => {
       const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
@@ -351,16 +375,44 @@
     return { fullText, nodes };
   }
   /** Finds each narrated sentence in the text, in order. Returns [{ index, start, end }] (character offsets). */
+  // The timing files store the spoken text HTML-escaped ("Procter &amp; Gamble"); the page text is plain.
+  const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+  const decodeEntities = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (m, d, h, n) =>
+    d ? String.fromCodePoint(Number(d)) : h ? String.fromCodePoint(parseInt(h, 16)) : ENTITIES[n.toLowerCase()] ?? m);
+  // Tolerant comparison: letters and digits only, lower case, accents dropped, everything else one space. Used when a
+  // sentence isn't found as spoken (quote styles, dashes, spacing, symbols). map[i] = position in the original text.
+  const looseChar = (c) => c.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  function loosen(text, withMap) {
+    let out = "", map = withMap ? [] : null, space = true;
+    for (let i = 0; i < text.length; i++) {
+      for (const ch of looseChar(text[i])) {
+        if (/[\p{L}\p{N}]/u.test(ch)) { out += ch; map?.push(i); space = false; }
+        else if (!space) { out += " "; map?.push(i); space = true; }
+      }
+    }
+    return { text: out, map };
+  }
+  // Finds each narrated sentence in the text, in order: as spoken first, then loosely. Returns [{ index, start, end }].
   function locateSentences(fullText, timings) {
     const found = [];
-    let cursor = 0;
+    let cursor = 0, loose = null;
     timings.forEach((t, index) => {
-      const text = String(t.Text || "").trim();
+      const text = decodeEntities(String(t.Text || "").trim());
       if (!text) return;
-      const at = fullText.indexOf(text, cursor);
-      if (at === -1) return;
-      found.push({ index, start: at, end: at + text.length });
-      cursor = at + text.length;
+      let at = fullText.indexOf(text, cursor), end = at + text.length;
+      if (at === -1) {
+        loose ||= loosen(fullText, true);
+        const want = loosen(text, false).text.trim();
+        if (want.length < 12) return; // too short to place safely without its punctuation
+        let from = loose.map.findIndex((p) => p >= cursor);
+        if (from === -1) return;
+        const k = loose.text.indexOf(want, from);
+        if (k === -1) return;
+        at = loose.map[k];
+        end = loose.map[k + want.length - 1] + 1;
+      }
+      found.push({ index, start: at, end });
+      cursor = end;
     });
     return found;
   }
@@ -456,10 +508,48 @@
   }
 
   // ---------------------------------------------------------------- loading articles
+  /** A /wiki/<Title>/ page: the server sent the intro; this loads the player, text and highlighting. */
+  function startServerPage(data) {
+    resetArticle();
+    root.classList.add("is-article");
+    const token = current.loadToken;
+    $("search").value = data.name || toName(data.title);
+    history.replaceState({ article: data.title }, "", location.href);
+    if (!data.narrated) return startPlainServerPage(data.title, token);
+    const voices = {};
+    for (const [v, x] of Object.entries(data.voices || {})) {
+      voices[v] = x.id;
+      if (x.folder) current.folders.set(v, x.folder); // exact audio address: no guessing
+    }
+    return showNarrated({ title: data.title, voices }, token, "none");
+  }
+
+  /** A /wiki/<Title>/ page for a title we haven't narrated. The title may be a Wikipedia redirect ("Newtonian
+   *  mechanics") or another spelling of a narrated article: ask Wikipedia for the canonical title and move to its page,
+   *  which is the narrated one when we have it (the server matches titles only by case). */
+  async function startPlainServerPage(title, token) {
+    let summary = null;
+    try {
+      summary = await getSummary(title);
+      const canonical = toKey(summary?.titles?.canonical || summary?.title || "");
+      if (canonical && canonical !== toKey(title)) {
+        const hit = await findNarrated(canonical).catch(() => null);
+        if (token !== current.loadToken) return;
+        if (hit || canonical.toLowerCase() !== toKey(title).toLowerCase()) {
+          location.replace(articleUrl(hit ? hit.title : canonical) + location.hash);
+          return;
+        }
+      }
+    } catch (e) { /* Wikipedia unreachable: show the page under the title as given */ }
+    if (token !== current.loadToken) return;
+    return showPlain(title, token, "none", summary, false);
+  }
+
   /** Shows an article. `how`: "push" (in-page link), "replace" (first load) or "none" (back/forward). */
   async function openArticle(input, how) {
     const key = toKey(input);
     if (!key) { showLanding(); return; }
+    if (how === "push") { location.assign(articleUrl(key)); return; } // every article is its own page
     resetArticle();
     root.classList.add("is-article");
     if (how === "push") engaged = true; // the visitor clicked or searched: no need to wait
@@ -545,12 +635,16 @@
       labelSentences();
       const last = timings[timings.length - 1];
       if (last) $("player-meta").textContent = `About ${fmtDuration((last.AudioOffset + last.Duration) / 1000)} of narration.`;
-      if (!body.querySelector("h1")) body.prepend(Object.assign(document.createElement("h1"), { textContent: toName(hit.title) }));
+      if (serverPage) {
+        // The page's h1 is in the server intro; the narrated title in the text becomes a plain line (still highlighted).
+        body.querySelectorAll("h1").forEach((h) => { const p = document.createElement("p"); p.className = "spoken-title"; p.append(...h.childNodes); h.replaceWith(p); });
+      } else if (!body.querySelector("h1")) body.prepend(Object.assign(document.createElement("h1"), { textContent: toName(hit.title) }));
+      if (pendingStart) setStatus(listenStatus, `Press play to start at ${fmtTime(pendingStart)}.`);
     } catch (e) {
       if (token !== current.loadToken) return;
       body.innerHTML = "";
-      body.append(Object.assign(document.createElement("h1"), { textContent: toName(hit.title) }),
-        Object.assign(document.createElement("p"), { className: "error", textContent: "The article text couldn't be loaded. The audio still plays; please try again later." }));
+      if (!serverPage) body.append(Object.assign(document.createElement("h1"), { textContent: toName(hit.title) }));
+      body.append(Object.assign(document.createElement("p"), { className: "error", textContent: "The article text couldn't be loaded. The audio still plays; please try again later." }));
     } finally {
       if (token === current.loadToken) articleEl.setAttribute("aria-busy", "false");
     }
@@ -561,7 +655,13 @@
     if (how !== "none") history.replaceState({ article: title }, "", articleUrl(title));
     setMeta(title, false);
     $("no-audio").hidden = false;
-    $("webplayer-link").href = `/webplayer/?url=${encodeURIComponent(wikipediaUrl(title))}`;
+    // The link itself stays the clean /player/ address (followed, one URL for search engines); a click opens this
+    // article in the web player directly.
+    $("webplayer-link").onclick = (e) => {
+      if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      location.assign(`/webplayer/?url=${encodeURIComponent(wikipediaUrl(title))}`);
+    };
     const feedback = $("feedback-link");
     feedback.href = "https://docs.google.com/forms/d/e/1FAIpQLSfA2V9zQwxoWua2KflFRjWdOiunROELhnpcnhvVPFzbm7-ZxA/viewform?usp=header";
     feedback.textContent = "Ask us to narrate this article";
@@ -598,11 +698,12 @@
     el.textContent = "";
     if (!text) return;
     const own = document.querySelector(`#collections a[data-article="${CSS.escape(toKey(current.title || ""))}"] img[data-large]`);
-    const thumb = own ? { source: own.dataset.large, width: own.dataset.w, height: own.dataset.h, own: true } : info?.thumbnail;
+    const thumb = own ? { source: own.dataset.large, width: own.dataset.w, height: own.dataset.h, own: true }
+      : serverPage?.thumb ? { ...serverPage.thumb, own: true } : info?.thumbnail;
     if (thumb?.source) {
       // width/height reserve the space before the image arrives, so nothing shifts.
       const figure = Object.assign(document.createElement("figure"), { className: "summary-figure" });
-      figure.append(Object.assign(document.createElement("img"), { src: thumb.source.split("?")[0], width: thumb.width, height: thumb.height, alt: "", decoding: "async" }));
+      figure.append(Object.assign(document.createElement("img"), { crossOrigin: "anonymous", src: thumb.source.split("?")[0], width: thumb.width, height: thumb.height, alt: "", decoding: "async" }));
       const page = thumb.own ? imagePage(info?.thumbnail?.source) : imagePage(thumb.source);
       if (page) {
         const caption = document.createElement("figcaption");
@@ -792,6 +893,56 @@
       span.tabIndex = 0;
     }
   });
+
+  // ---------------------------------------------------------------- chapters and #t= start times (server pages)
+  /** Seeks and plays. Called from a click, so play() is allowed; the seek waits for the audio's metadata if needed. */
+  function seekAndPlay(seconds) {
+    const go = () => { audio.currentTime = seconds; highlight(sentenceAt(seconds)); };
+    if (audio.readyState >= 1) go(); else audio.addEventListener("loadedmetadata", go, { once: true });
+    // If playing is refused (no user gesture), still load the metadata so the seek happens.
+    audio.play().catch(() => { if (audio.readyState < 1) { audio.preload = "metadata"; audio.load(); } });
+  }
+  $("listen-more")?.addEventListener("click", (e) => {
+    const a = e.target.closest(".intro-chapters a");
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    // No time for this voice (attribute absent: Number(null) would be 0): the anchor link just scrolls to the chapter.
+    const raw = current.voice ? a.getAttribute(`data-t-${String(current.voice).toLowerCase()}`) : null;
+    const t = raw == null || raw === "" ? NaN : Number(raw);
+    if (!Number.isFinite(t)) return;
+    e.preventDefault();
+    engaged = true;
+    userScrolledAt = 0;
+    seekAndPlay(t);
+    if (!$("follow-toggle").checked) document.getElementById(decodeURIComponent(a.hash.slice(1)))?.scrollIntoView({ block: "start" });
+    track("wiki_chapter_jump", { article: current.title, chapter: a.textContent });
+  });
+  // /wiki/X/#t=1137 (agent cards link chapters this way): times are in the page's first voice; other voices are scaled.
+  let pendingStart = 0;
+  {
+    const m = /^#t=(\d+(?:\.\d+)?)$/.exec(location.hash);
+    if (m && serverPage?.narrated) pendingStart = Number(m[1]);
+  }
+  audio.addEventListener("play", () => {
+    if (!pendingStart) return;
+    let t = pendingStart;
+    pendingStart = 0;
+    const first = Object.keys(serverPage.voices || {})[0], d0 = serverPage.voices?.[first]?.duration, d1 = serverPage.voices?.[current.voice]?.duration;
+    if (current.voice !== first && d0 && d1) t = t * d1 / d0;
+    if (audio.currentTime < 1) { if (audio.readyState >= 1) audio.currentTime = t; else audio.addEventListener("loadedmetadata", () => { audio.currentTime = t; }, { once: true }); }
+  });
+
+  // ---------------------------------------------------------------- Play button in the "Read aloud" card (same audio as the bar)
+  const playBtn = $("play-btn");
+  function syncPlayButton() {
+    const playing = !audio.paused && !audio.ended;
+    playBtn.classList.toggle("is-playing", playing);
+    $("play-label").textContent = playing ? "Pause" : audio.currentTime > 1 && !audio.ended ? "Resume" : "Play";
+  }
+  playBtn.addEventListener("click", () => {
+    if (audio.paused || audio.ended) { engaged = true; audio.play().catch(() => setStatus(listenStatus, "The audio couldn't start. Please try the player below.")); }
+    else audio.pause();
+  });
+  ["play", "pause", "ended", "emptied"].forEach((e) => audio.addEventListener(e, syncPlayButton));
 
   // ---------------------------------------------------------------- player tools
   $("voices").addEventListener("change", (e) => { if (e.target.name === "voice") switchVoice(e.target.value); });
@@ -992,10 +1143,11 @@
   const PREVIEW_HIDE_MS = 250; // grace period to move the pointer from the link into the card
   const card = Object.assign(document.createElement("div"), { className: "link-preview", hidden: true });
   card.setAttribute("aria-hidden", "true"); // a mouse convenience: the link itself is the accessible way in
-  card.innerHTML = '<a class="lp-open" href="/wiki/" rel="nofollow" tabindex="-1"><img class="lp-img" alt=""><span class="lp-title"></span></a>'
+  card.innerHTML = '<a class="lp-open" href="/wiki/" rel="nofollow" tabindex="-1"><img class="lp-img" alt="" crossorigin="anonymous"><span class="lp-title"></span></a>'
     + '<div class="lp-text"><p class="lp-extract"></p><div class="lp-actions">'
     + '<div class="lp-player"><span class="lp-player-label">Summary read aloud</span>'
     + '<audio class="lp-audio" controls preload="none" tabindex="-1"></audio></div>'
+    + '<label class="speak-switch lp-speak"><input type="checkbox" class="speak-toggle" tabindex="-1"> Play link summaries automatically</label>'
     + '<span class="lp-badge"></span></div></div>';
   document.body.append(card);
   const lpImg = card.querySelector(".lp-img");
@@ -1006,14 +1158,45 @@
   // On article pages with the two-column layout, previews of links in the article sit in the side panel instead of
   // floating over the text. The last preview stays until another link is previewed, so the pointer can travel to it.
   const dock = $("preview-dock");
-  const wide = matchMedia("(min-width: 761px)");
+  // Pages with the chapters column dock previews only in the three-column layout; the side column holds the chapters below it.
+  const wide = matchMedia($("listen-more") ? "(min-width: 1180px)" : "(min-width: 761px)");
   const DOCK_DELAY_MS = 450; // the pointer must rest on a link, so crossing links on the way to the panel changes nothing
-  const docked = (a) => !!dock && wide.matches && root.classList.contains("is-article") && !!a?.closest("#article-body");
+  const docked = (a) => !!dock && wide.matches && root.classList.contains("is-article") && !!a?.closest("#article-body, .intro-related");
   function placeCard(isDocked) {
     const home = isDocked ? dock : document.body;
     if (card.parentElement !== home) home.append(card);
     card.classList.toggle("is-docked", isDocked);
     if (isDocked) card.style.top = card.style.left = "";
+  }
+  // Three-column pages: the left column scrolls on its own (wiki.css). When a docked preview opens below the visible
+  // part of the column, scroll the column (not the page) until the preview shows.
+  // The column is sticky at 1rem, but while the title block above it is on screen it starts lower; cap its height at
+  // the visible space so its end (where the preview docks) is never below the screen or behind the player bar.
+  const sideCol = dock?.closest(".side");
+  let fitQueued = false;
+  function fitSide() {
+    fitQueued = false;
+    if (!sideCol || !wide.matches || getComputedStyle(sideCol).position !== "sticky") { if (sideCol) sideCol.style.maxHeight = ""; return; }
+    const bar = barHeight();
+    const top = Math.max(sideCol.getBoundingClientRect().top, 16);
+    sideCol.style.maxHeight = `${Math.max(200, innerHeight - bar - top - 16)}px`;
+  }
+  const barHeight = () => (root.classList.contains("has-audio") ? $("player-bar").offsetHeight : 0); // --bar-h is in rem
+  const queueFit = () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(fitSide); } };
+  if (sideCol) {
+    addEventListener("scroll", queueFit, { passive: true });
+    addEventListener("resize", queueFit);
+    new MutationObserver(queueFit).observe(root, { attributes: true, attributeFilter: ["class", "style"] }); // player bar appears
+    queueFit();
+  }
+  function revealDock() {
+    fitSide();
+    const side = sideCol;
+    if (!side || side.scrollHeight <= side.clientHeight) return;
+    const s = side.getBoundingClientRect(), d = dock.getBoundingClientRect();
+    const visibleBottom = Math.min(s.bottom, innerHeight - barHeight());
+    if (d.top >= s.top && d.top + Math.min(d.height, 200) <= visibleBottom) return; // already in view
+    side.scrollTo({ top: side.scrollTop + d.top - s.top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
   function previewTitle(a) {
@@ -1024,7 +1207,7 @@
   }
   const previewLink = (el) => {
     const a = el?.closest?.("a[href]");
-    return a && (a.closest("#collections") || a.closest("#article-body")) && previewTitle(a) ? a : null;
+    return a && a.closest("#collections, #article-body, .intro-related") && previewTitle(a) ? a : null; // .intro-related: "More articles read aloud"
   };
   function schedulePreview(a) {
     clearTimeout(hideTimer);
@@ -1076,7 +1259,7 @@
     lpBadge.textContent = hit ? "" : a.target === "_blank" ? "Opens Wikipedia in a new tab" : "Not narrated yet";
     placeCard(isDocked);
     card.hidden = false;
-    if (!isDocked) positionCard(a);
+    if (isDocked) revealDock(); else positionCard(a);
     if (hit && speakOn() && audio.paused) previewAudio.play().catch(() => { /* sound blocked until a click */ });
   }
   function positionCard(a) {
@@ -1201,12 +1384,14 @@
     $("main").focus({ preventScroll: true });
   });
   window.addEventListener("popstate", (e) => {
+    if (serverPage) return; // a server page is one article; back/forward between articles are real page loads
     const article = e.state?.article || new URLSearchParams(location.search).get("article");
     if (article) openArticle(article, "none"); else showLanding();
   });
 
   const startArticle = new URLSearchParams(location.search).get("article");
-  if (startArticle) openArticle(startArticle, "replace");
+  if (serverPage) startServerPage(serverPage);
+  else if (startArticle) location.replace(articleUrl(startArticle) + location.hash); // old address
   else {
     history.replaceState({}, "", location.href);
     const fill = () => loadMeta().then((m) => {

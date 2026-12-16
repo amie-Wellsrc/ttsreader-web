@@ -1,0 +1,9 @@
+{
+  "name": "ttsreader-wiki-tools",
+  "private": true,
+  "description": "One-off data scripts for the TTSReader Wiki (/wiki/). Not part of the site build.",
+  "type": "module",
+  "dependencies": {
+    "linkedom": "^0.18.5"
+  }
+}
